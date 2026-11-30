@@ -31,11 +31,11 @@
         inputs.nixpkgs-lib.follows = "nixpkgs";
       };
       home-manager = {
-        url = "github:nix-community/home-manager/release-26.05";
+        url = "github:nix-community/home-manager/release-26.11";
         inputs.nixpkgs.follows = "nixpkgs";
       };
       import-tree.url = "github:denful/import-tree";
-      nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+      nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
       nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     };
   };
