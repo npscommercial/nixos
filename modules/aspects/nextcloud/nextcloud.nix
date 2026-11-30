@@ -9,7 +9,6 @@ in {
   den.aspects.nextcloud = {
     includes = [den.aspects.caddy];
     nixos = {
-      config,
       lib,
       pkgs,
       ...
@@ -24,10 +23,6 @@ in {
         "d ${disk}/backup 0755 root root -"
       ];
 
-      # Only read by the first installation; this instance came from Docker
-      # already installed, so it is never used to log in.
-      sops.secrets.nextcloudAdminPass.owner = "nextcloud";
-
       services.nextcloud = {
         enable = true;
         package = pkgs.nextcloud35;
@@ -38,10 +33,7 @@ in {
         maxUploadSize = "16G";
         configureRedis = true;
         database.createLocally = true;
-        config = {
-          dbtype = "pgsql";
-          adminpassFile = config.sops.secrets.nextcloudAdminPass.path;
-        };
+        config.dbtype = "pgsql";
         # Apps stay with the app store, as they were under Docker.
         appstoreEnable = true;
         # External storage on the office's SMB shares.
