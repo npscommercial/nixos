@@ -92,11 +92,13 @@ in {
         slowlog = "/var/log/phpfpm-nextcloud-slow.log";
       };
 
-      # Memories needs perl: PHP-FPM finds it through the system profile, and
-      # cron needs it on its own PATH. A first indexing run can last hours, so a
-      # changed cron unit waits for the next timer run instead of restarting
-      # (and blocking) activation.
+      # Memories needs perl wherever Nextcloud code runs. PHP-FPM finds it
+      # through the system profile; the units that run occ need it on their own
+      # PATH. A first indexing run can last hours, so a changed cron unit waits
+      # for the next timer run instead of restarting (and blocking) activation.
       environment.systemPackages = [pkgs.perl];
+      systemd.services.nextcloud-setup.path = [pkgs.perl];
+      systemd.services.nextcloud-update-db.path = [pkgs.perl];
       systemd.services.nextcloud-cron = {
         path = [pkgs.perl];
         restartIfChanged = false;
