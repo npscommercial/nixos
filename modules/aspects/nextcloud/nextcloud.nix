@@ -9,7 +9,6 @@ in {
   den.aspects.nextcloud = {
     includes = [den.aspects.caddy];
     nixos = {
-      config,
       lib,
       pkgs,
       ...
@@ -24,10 +23,6 @@ in {
         "d ${disk}/backup 0755 root root -"
       ];
 
-      # Only read by the first installation; this instance came from Docker
-      # already installed, so it is never used to log in.
-      sops.secrets.nextcloudAdminPass.owner = "nextcloud";
-
       services.nextcloud = {
         enable = true;
         package = pkgs.nextcloud35;
@@ -38,10 +33,7 @@ in {
         maxUploadSize = "16G";
         configureRedis = true;
         database.createLocally = true;
-        config = {
-          dbtype = "pgsql";
-          adminpassFile = config.sops.secrets.nextcloudAdminPass.path;
-        };
+        config.dbtype = "pgsql";
         # Apps stay with the app store, as they were under Docker.
         appstoreEnable = true;
         # External storage on the office's SMB shares.
@@ -77,15 +69,15 @@ in {
         };
       };
 
-      # Memories needs perl: PHP-FPM finds it through the system profile, and
-      # cron needs it on its own PATH. A first indexing run can last hours, so a
-      # changed cron unit waits for the next timer run instead of restarting
-      # (and blocking) activation.
+      # Memories needs perl wherever Nextcloud code runs. PHP-FPM finds it
+      # through the system profile; the units that run occ need it on their own
+      # PATH. A first indexing run can last hours, so a changed cron unit waits
+      # for the next timer run instead of restarting (and blocking) activation.
       environment.systemPackages = [pkgs.perl];
-      systemd.services.nextcloud-cron = {
-        path = [pkgs.perl];
-        restartIfChanged = false;
-      };
+      systemd.services = lib.mkMerge [
+        (lib.genAttrs ["nextcloud-setup" "nextcloud-update-db" "nextcloud-cron"] (_: {path = [pkgs.perl];}))
+        {nextcloud-cron.restartIfChanged = false;}
+      ];
 
       # Keep the UID the data was written with under Docker.
       users.users.nextcloud.uid = 33;
