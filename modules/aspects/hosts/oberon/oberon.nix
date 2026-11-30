@@ -18,7 +18,7 @@
       # Compress swap in RAM, bound Alloy's Go heap and cap the journal.
       zramSwap.enable = true;
       systemd.services.alloy.environment.GOMEMLIMIT = "150MiB";
-      services.journald.extraConfig = "SystemMaxUse=200M";
+      services.journald.settings.Journal.SystemMaxUse = "200M";
 
       services.caddy.virtualHosts."oberon.npscommercial.net.au".extraConfig = ''
         redir https://www.npscommercial.com.au/
