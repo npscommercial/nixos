@@ -15,6 +15,18 @@ in {
       ...
     }: let
       ffmpeg = pkgs.ffmpeg-headless;
+      # Stops push notifications looping forever on long file paths, which hangs
+      # uploads: https://github.com/nextcloud/notifications/issues/3598
+      # Remove once nixpkgs has 35.0.4; newer versions already skip it.
+      nextcloud = pkgs.nextcloud35.overrideAttrs (old: {
+        patches =
+          (old.patches or [])
+          ++ lib.optional (lib.versionOlder old.version "35.0.4") (pkgs.fetchpatch2 {
+            name = "nextcloud-shorten-multibyte-string.patch";
+            url = "https://github.com/nextcloud/server/commit/d93a1122a20567121a819c13d383ca61449d29fa.patch?full_index=1";
+            hash = "sha256-vyre8SZ/dl7CAvN6AP1w9gDQ9PDEh8l35KKEvFhKyKU=";
+          });
+      });
     in {
       # The disk's top level stays root's, so each directory under it can have
       # its own owner: systemd-tmpfiles refuses to cross from one non-root owner
@@ -30,7 +42,7 @@ in {
 
       services.nextcloud = {
         enable = true;
-        package = pkgs.nextcloud35;
+        package = nextcloud;
         inherit hostName;
         home = "${disk}/home";
         datadir = disk;
@@ -75,6 +87,14 @@ in {
           "memories.vod.ffmpeg" = lib.getExe ffmpeg;
           "memories.vod.ffprobe" = lib.getExe' ffmpeg "ffprobe";
         };
+      };
+
+      # Nextcloud lifts PHP's own time limit for WebDAV, so a stuck request would
+      # otherwise run forever. This also ends any single transfer over an hour.
+      services.phpfpm.pools.nextcloud.settings = {
+        request_terminate_timeout = "3600s";
+        request_slowlog_timeout = "60s";
+        slowlog = "/var/log/phpfpm-nextcloud-slow.log";
       };
 
       # Memories needs perl: PHP-FPM finds it through the system profile, and
