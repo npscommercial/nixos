@@ -1,8 +1,10 @@
 {den, ...}: let
   hostName = "nextcloud.npscommercial.com.au";
-  # Everything Nextcloud needs to come back lives on this disk: config/, data/,
-  # home/ (store apps) and the nightly database dumps in backup/.
+  # config/, data/ and home/ (store apps). The database is on the main disk.
   disk = "/mnt/nextcloud";
+  # Nightly copies of what a restore needs besides the user files, kept on the
+  # main disk with the live database.
+  backup = "/var/backup";
   # nginx serves Nextcloud here; Caddy terminates TLS in front of it.
   port = 8080;
 in {
@@ -33,7 +35,7 @@ in {
       # to another.
       systemd.tmpfiles.rules = [
         "d ${disk} 0755 root root -"
-        "d ${disk}/backup 0755 root root -"
+        "d ${backup}/nextcloud 0700 root root -"
       ];
 
       # Only read by the first installation; this instance came from Docker
@@ -127,13 +129,27 @@ in {
       # database and role, reached over the local socket with peer authentication.
       services.postgresql.package = pkgs.postgresql_17;
 
-      # Nightly dump beside the data, so a copy of the disk is a complete backup.
       # zstd's --rsyncable output keeps successive dumps deduplicable.
       services.postgresqlBackup = {
         enable = true;
         databases = ["nextcloud"];
-        location = "${disk}/backup/postgresql";
+        location = "${backup}/postgresql";
         compression = "zstd";
+      };
+
+      # config.php holds the instance's secret and password salt. A restored
+      # database cannot read its stored credentials without them. An empty file,
+      # as a full disk can leave, fails instead of replacing the last good copy.
+      systemd.services.nextcloud-config-backup = {
+        description = "Back up Nextcloud's config.php";
+        startAt = config.services.postgresqlBackup.startAt;
+        unitConfig.RequiresMountsFor = [disk];
+        serviceConfig.Type = "oneshot";
+        script = ''
+          test -s ${disk}/config/config.php
+          install -m 0600 ${disk}/config/config.php ${backup}/nextcloud/config.php.new
+          mv ${backup}/nextcloud/config.php.new ${backup}/nextcloud/config.php
+        '';
       };
 
       nps.deployment.health = {
