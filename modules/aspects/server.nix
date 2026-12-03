@@ -47,6 +47,14 @@
         authKeyParameters.ephemeral = false;
         extraUpFlags = ["--advertise-tags=tag:server"];
       };
+
+      # Retry when the network comes up after the 90-second start timeout.
+      # Each attempt still ends at that timeout, so boot and activation never
+      # wait longer for it.
+      systemd.services.tailscaled-autoconnect.serviceConfig = {
+        Restart = "on-failure";
+        RestartSec = "30s";
+      };
     };
   };
 }
