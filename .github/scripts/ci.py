@@ -238,49 +238,7 @@ def activate(tools, token, target, directory):
             f"activation outcome is unknown after the deadline for {target['host']}; deployed pin unchanged"
         ) from error
     if result.returncode:
-        raise RuntimeError(f"activation did not confirm success for {target['host']}; outcome requires reconciliation; deployed pin unchanged")
-
-
-def deployment_api(path, method="GET", payload=None):
-    token = os.environ.get("GITHUB_TOKEN", "")
-    repository = os.environ.get("GITHUB_REPOSITORY", "")
-    require(token and re.fullmatch(r"[^/]+/[^/]+", repository), "GitHub deployment credentials are missing")
-    # Never repeat a POST whose response was lost.
-    call = retry_json if method == "GET" else api_json
-    return call(f"https://api.github.com/repos/{repository}/deployments{path}", token, method, payload)
-
-
-def ensure_no_pending_deployment(host):
-    environment = urllib.parse.quote(f"nixos/{host}", safe="")
-    deployments = deployment_api(f"?environment={environment}&per_page=1")
-    require(isinstance(deployments, list), "GitHub deployment list is malformed")
-    if not deployments:
-        return
-    deployment = deployments[0]
-    require(isinstance(deployment, dict) and type(deployment.get("id")) is int, "GitHub deployment is malformed")
-    statuses = deployment_api(f"/{deployment['id']}/statuses?per_page=1")
-    require(isinstance(statuses, list), "GitHub deployment statuses are malformed")
-    state = statuses[0].get("state") if statuses and isinstance(statuses[0], dict) else None
-    require(state in {"success", "failure", "error", "inactive"},
-            f"unresolved deployment for {host}: inspect the previous activation and reconcile its GitHub deployment status before resubmitting")
-
-
-def start_deployment(record, host):
-    result = deployment_api("", "POST", {
-        "ref": record["sourceRevision"], "environment": f"nixos/{host}",
-        "auto_merge": False, "required_contexts": [],
-        "description": f"Activate validated NixOS closure on {host}",
-    })
-    require(isinstance(result, dict) and type(result.get("id")) is int, "GitHub deployment creation is ambiguous")
-    finish_deployment(result["id"], "in_progress")
-    return result["id"]
-
-
-def finish_deployment(deployment_id, state):
-    deployment_api(f"/{deployment_id}/statuses", "POST", {
-        "state": state, "auto_inactive": False,
-        "log_url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}",
-    })
+        raise RuntimeError(f"activation did not confirm success for {target['host']}; deployed pin unchanged")
 
 
 def deploy_record(record, requested, force, tools, directory, default_branch, ref, mode="automatic"):
@@ -311,7 +269,6 @@ def deploy_record(record, requested, force, tools, directory, default_branch, re
         return []
     target = selected[0]
     host = target["host"]
-    ensure_no_pending_deployment(host)
     reason = agent_unavailable(status_token, host)
     if reason:
         print(f"Skipping {host}: {reason}; deployed pin unchanged")
@@ -329,12 +286,10 @@ def deploy_record(record, requested, force, tools, directory, default_branch, re
     if not force and fetch_pins(cache_token).get(target["deployPin"]) == target["storePath"]:
         print(f"Skipping {host}: unchanged before submission")
         return []
-    operation = start_deployment(record, host)
-    # Any interruption from here leaves the operation pending. A subsequent
-    # job must reconcile it, not blindly repeat an uncertain activation.
+    # The pin advances only after a confirmed activation, so a failed or
+    # interrupted one is offered again on the next run.
     activate(tools, activate_token, target, directory)
     pin_store_path(cache_token, target["deployPin"], target["storePath"], 2)
-    finish_deployment(operation, "success")
     print(f"Activated {host} successfully and advanced {target['deployPin']}")
     return [host]
 
