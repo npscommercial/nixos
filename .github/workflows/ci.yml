@@ -199,6 +199,72 @@ jobs:
       - name: Unmount Nix tools cache
         if: always()
         run: bash .github/scripts/nix-seed.sh cleanup "$RUNNER_TEMP/nix-seed-state"
+
+  # Nix substitutes a locked input from a binary cache before it contacts GitHub,
+  # so caching every input's source tree lets a store without GitHub archive
+  # access (such as a Claude cloud session) evaluate this flake. Off the
+  # deployment path.
+  cache-sources:
+    name: Cache sources
+    needs: resolve
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out workflow source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check out selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.resolve.outputs.revision }}
+          path: source
+          persist-credentials: false
+      - name: Prepare Linux build environment
+        uses: ./.github/actions/setup-nix
+      - name: Push flake input sources to Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          # Runs started by Dependabot get no repository secrets.
+          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+            echo "::notice title=Source caching skipped::No Cachix token in this run"
+            exit 0
+          fi
+          # cache.nixos.org already serves the nixpkgs trees, so only push what neither cache has.
+          caches=(https://npscommercial.cachix.org https://cache.nixos.org)
+          # The dry run derives every source path from the lock file's narHash
+          # without fetching, so an unchanged lock costs a few narinfo lookups.
+          archive="$(nix flake archive --dry-run --json ./source)"
+          # den also fetches nix-effects, the gen hub and every gen-* library
+          # they pin, each by narHash. Evaluating the list fetches them (small),
+          # so they are checked even when every input is cached.
+          fetched="$(nix eval --impure --json --expr \
+            'import ./.github/scripts/den-fetched-sources.nix { den = builtins.fetchTree (builtins.fromJSON (builtins.readFile ./source/flake.lock)).nodes.den.locked; }')"
+          mapfile -t sources < <({
+            jq -r '.inputs | .. | .path? // empty' <<< "$archive"
+            jq -r '.[]' <<< "$fetched"
+          } | sort -u)
+          missing=()
+          for source in "${sources[@]}"; do
+            for cache in "${caches[@]}"; do
+              if nix path-info --store "$cache" "$source" >/dev/null 2>&1; then continue 2; fi
+            done
+            missing+=("$source")
+          done
+          if [ "${#missing[@]}" = 0 ]; then
+            echo "Every source is already cached"
+            exit 0
+          fi
+          printf 'Caching %s\n' "${missing[@]}"
+          nix flake archive ./source
+          TOOLS="$(nix build --no-link --print-out-paths .#packages.x86_64-linux.ci-tools)"
+          "$TOOLS/bin/cachix" push npscommercial "${missing[@]}"
+      - name: Unmount Nix tools cache
+        if: always()
+        run: bash .github/scripts/nix-seed.sh cleanup "$RUNNER_TEMP/nix-seed-state"
+
   pin-builds:
     name: Pin builds in Cachix
     needs: [resolve, build-hosts]
