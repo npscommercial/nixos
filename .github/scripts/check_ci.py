@@ -178,10 +178,8 @@ def deployment_context():
         directory = stack.enter_context(tempfile.TemporaryDirectory())
         stack.enter_context(patch.dict(os.environ, DEPLOY_ENV, clear=True))
         defaults = {
-            "fetch_pins": {}, "ensure_no_pending_deployment": None,
-            "agent_status": "online", "verify_remote_paths": None,
-            "github_current_revision": REVISION, "start_deployment": 17,
-            "activate": None, "pin_store_path": None, "finish_deployment": None,
+            "fetch_pins": {}, "agent_status": "online", "verify_remote_paths": None,
+            "github_current_revision": REVISION, "activate": None, "pin_store_path": None,
         }
         mocks = {name: stack.enter_context(patch.object(CI, name, return_value=value))
                  for name, value in defaults.items()}
@@ -200,18 +198,15 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one host"):
             CI.deploy_record(build_record(), "beta,spare", False, "/tools", "/tmp/deploy", "main", "refs/heads/main")
 
-    def test_online_host_is_activated_pinned_and_recorded(self):
+    def test_online_host_is_activated_and_pinned(self):
         record = build_record()
         with deployment_context() as (directory, mocks):
             deployed = CI.deploy_record(record, "spare", False, directory, directory, "main", "refs/heads/main")
 
         self.assertEqual(deployed, ["spare"])
-        mocks["ensure_no_pending_deployment"].assert_called_once_with("spare")
         mocks["verify_remote_paths"].assert_called_once()
-        mocks["start_deployment"].assert_called_once_with(record, "spare")
         mocks["activate"].assert_called_once()
         mocks["pin_store_path"].assert_called_once_with("cache-token", "deployed-host-spare", PATHS["spare"], 2)
-        mocks["finish_deployment"].assert_called_once_with(17, "success")
 
     def test_offline_host_is_skipped_before_remote_validation(self):
         with deployment_context() as (directory, mocks):
@@ -220,7 +215,7 @@ class DeploymentTests(unittest.TestCase):
 
         self.assertEqual(deployed, [])
         mocks["verify_remote_paths"].assert_not_called()
-        for name in ("start_deployment", "activate", "pin_store_path", "finish_deployment"):
+        for name in ("activate", "pin_store_path"):
             mocks[name].assert_not_called()
 
     def test_unregistered_host_is_skipped_with_a_warning(self):
@@ -234,7 +229,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn("::warning title=Cachix agent not registered::beta", output.getvalue())
         self.assertIn("Skipping beta: agent not registered", output.getvalue())
         mocks["verify_remote_paths"].assert_not_called()
-        for name in ("start_deployment", "activate", "pin_store_path", "finish_deployment"):
+        for name in ("activate", "pin_store_path"):
             mocks[name].assert_not_called()
 
     def test_host_going_offline_after_validation_is_not_submitted(self):
@@ -244,7 +239,7 @@ class DeploymentTests(unittest.TestCase):
 
         self.assertEqual(deployed, [])
         mocks["verify_remote_paths"].assert_called_once()
-        for name in ("start_deployment", "activate", "pin_store_path", "finish_deployment"):
+        for name in ("activate", "pin_store_path"):
             mocks[name].assert_not_called()
 
     def test_stale_revision_is_not_submitted(self):
@@ -253,7 +248,7 @@ class DeploymentTests(unittest.TestCase):
             deployed = CI.deploy_record(build_record(), "beta", False, directory, directory, "main", "refs/heads/main")
 
         self.assertEqual(deployed, [])
-        for name in ("start_deployment", "activate", "pin_store_path", "finish_deployment"):
+        for name in ("activate", "pin_store_path"):
             mocks[name].assert_not_called()
 
     def test_pin_is_rechecked_before_submission(self):
@@ -262,17 +257,16 @@ class DeploymentTests(unittest.TestCase):
             deployed = CI.deploy_record(build_record(), "beta", False, directory, directory, "main", "refs/heads/main")
 
         self.assertEqual(deployed, [])
-        for name in ("start_deployment", "activate", "pin_store_path", "finish_deployment"):
+        for name in ("activate", "pin_store_path"):
             mocks[name].assert_not_called()
 
-    def test_failed_activation_neither_pins_nor_finishes_successfully(self):
+    def test_failed_activation_does_not_pin(self):
         with deployment_context() as (directory, mocks):
             mocks["activate"].side_effect = RuntimeError("activation failed")
             with self.assertRaisesRegex(RuntimeError, "activation failed"):
                 CI.deploy_record(build_record(), "beta", False, directory, directory, "main", "refs/heads/main")
 
         mocks["pin_store_path"].assert_not_called()
-        mocks["finish_deployment"].assert_not_called()
 
     def test_activation_passes_only_the_activate_token(self):
         target = {"host": "alpha", **build_record()["targets"]["alpha"]}

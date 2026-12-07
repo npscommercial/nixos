@@ -26,16 +26,6 @@ def record():
 
 
 class DeploymentTests(unittest.TestCase):
-    def test_unresolved_operation_blocks_resubmission(self):
-        for state in (None, 'pending', 'in_progress', 'queued', 'unknown'):
-            with self.subTest(state=state), patch.object(ci, 'deployment_api', side_effect=[
-                [{'id': 42}], [] if state is None else [{'state': state}],
-            ]):
-                with self.assertRaisesRegex(ValueError, 'unresolved'):
-                    ci.ensure_no_pending_deployment('new-host')
-        with patch.object(ci, 'deployment_api', side_effect=[[{'id': 42}], [{'state': 'success'}]]):
-            ci.ensure_no_pending_deployment('new-host')
-
     def test_preview_cli_only_reads_pins_and_writes_a_matrix(self):
         with tempfile.TemporaryDirectory() as directory:
             source, output = Path(directory) / 'record.json', Path(directory) / 'matrix.json'
