@@ -38,10 +38,6 @@ in {
         "d ${backup}/nextcloud 0700 root root -"
       ];
 
-      # Only read by the first installation; this instance came from Docker
-      # already installed, so it is never used to log in.
-      sops.secrets.nextcloudAdminPass.owner = "nextcloud";
-
       services.nextcloud = {
         enable = true;
         package = nextcloud;
@@ -52,10 +48,7 @@ in {
         maxUploadSize = "16G";
         configureRedis = true;
         database.createLocally = true;
-        config = {
-          dbtype = "pgsql";
-          adminpassFile = config.sops.secrets.nextcloudAdminPass.path;
-        };
+        config.dbtype = "pgsql";
         # Apps stay with the app store, as they were under Docker.
         appstoreEnable = true;
         # External storage on the office's SMB shares.
@@ -99,11 +92,13 @@ in {
         slowlog = "/var/log/phpfpm-nextcloud-slow.log";
       };
 
-      # Memories needs perl: PHP-FPM finds it through the system profile, and
-      # cron needs it on its own PATH. A first indexing run can last hours, so a
-      # changed cron unit waits for the next timer run instead of restarting
-      # (and blocking) activation.
+      # Memories needs perl wherever Nextcloud code runs. PHP-FPM finds it
+      # through the system profile; the units that run occ need it on their own
+      # PATH. A first indexing run can last hours, so a changed cron unit waits
+      # for the next timer run instead of restarting (and blocking) activation.
       environment.systemPackages = [pkgs.perl];
+      systemd.services.nextcloud-setup.path = [pkgs.perl];
+      systemd.services.nextcloud-update-db.path = [pkgs.perl];
       systemd.services.nextcloud-cron = {
         path = [pkgs.perl];
         restartIfChanged = false;
