@@ -26,9 +26,9 @@ updates:
     commit-message:
       prefix: chore(containers)
     ignore:
-      # Twenty migrates one release at a time, so it is stepped up by hand.
+      # A new Twenty major may need manual steps; minors upgrade on start.
       - dependency-name: "*twentycrm/twenty"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+        update-types: ["version-update:semver-major"]
       # A new PostgreSQL major needs a dump and restore of the data directory.
       - dependency-name: "*postgres"
         update-types: ["version-update:semver-major"]

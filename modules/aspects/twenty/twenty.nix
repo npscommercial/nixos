@@ -5,8 +5,6 @@
 }: let
   hostName = "twenty.npscommercial.net.au";
   images = import ../_dockerfile.nix lib ./Dockerfile;
-  # Major and minor of the Twenty image, which every workspace should reach.
-  twentyVersion = lib.head (builtins.match ".*:v([0-9]+[.][0-9]+)[.][0-9]+@.*" images.twenty);
   # Files and database, kept where the Docker deployment had them.
   dataDir = "/opt/docker/twenty";
   network = "twenty";
@@ -47,7 +45,7 @@ in {
         };
         twenty-worker = lib.recursiveUpdate app {
           # The worker:prod script, without yarn, which exits 1 on SIGTERM.
-          cmd = ["node" "dist/src/queue-worker/queue-worker"];
+          cmd = ["node" "dist/queue-worker/queue-worker"];
           # The server runs migrations and registers cron jobs.
           environment = {
             DISABLE_DB_MIGRATIONS = "true";
@@ -104,10 +102,12 @@ in {
             command = "${lib.getExe pkgs.curl} --fail --silent --show-error --max-time 10 --resolve ${hostName}:443:127.0.0.1 https://${hostName}/healthz >/dev/null";
           }
           {
-            # Twenty's upgrade refuses to skip a minor version, and its
-            # entrypoint carries on when the upgrade fails.
-            name = "Twenty workspaces upgraded to ${twentyVersion}";
-            command = "${lib.getExe config.virtualisation.podman.package} exec twenty-db psql -U postgres -d default -tAc \"select count(*) from core.workspace where split_part(version, '.', 1) || '.' || split_part(version, '.', 2) is distinct from '${twentyVersion}'\" | ${lib.getExe pkgs.gnugrep} -qx 0";
+            # The entrypoint starts the server even when the upgrade fails, so
+            # check Twenty's own record of the instance and every workspace.
+            name = "Twenty upgrades complete";
+            # A Twenty command takes several seconds just to boot.
+            timeout = 60;
+            command = "${lib.getExe config.virtualisation.podman.package} exec -e FORCE_COLOR=0 -e NO_COLOR=1 twenty yarn command:prod upgrade:status | ${lib.getExe pkgs.gnused} 's/\\x1b\\[[0-9;]*m//g' | ${lib.getExe pkgs.gnugrep} -qzE 'Instance: Up to date.*Workspaces: [0-9]+ up to date, 0 behind, 0 failed'";
           }
         ];
       };
