@@ -5,6 +5,8 @@
 }: let
   hostName = "twenty.npscommercial.net.au";
   images = import ../_dockerfile.nix lib ./Dockerfile;
+  # Major and minor of the Twenty image, which every workspace should reach.
+  twentyVersion = lib.head (builtins.match ".*:v([0-9]+[.][0-9]+)[.][0-9]+@.*" images.twenty);
   # Files and database, kept where the Docker deployment had them.
   dataDir = "/opt/docker/twenty";
   network = "twenty";
@@ -100,6 +102,12 @@ in {
           {
             name = "Twenty answering through Caddy";
             command = "${lib.getExe pkgs.curl} --fail --silent --show-error --max-time 10 --resolve ${hostName}:443:127.0.0.1 https://${hostName}/healthz >/dev/null";
+          }
+          {
+            # Twenty's upgrade refuses to skip a minor version, and its
+            # entrypoint carries on when the upgrade fails.
+            name = "Twenty workspaces upgraded to ${twentyVersion}";
+            command = "${lib.getExe config.virtualisation.podman.package} exec twenty-db psql -U postgres -d default -tAc \"select count(*) from core.workspace where split_part(version, '.', 1) || '.' || split_part(version, '.', 2) is distinct from '${twentyVersion}'\" | ${lib.getExe pkgs.gnugrep} -qx 0";
           }
         ];
       };
