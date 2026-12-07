@@ -67,12 +67,12 @@ in {
     deployLockExpiry = mkDeployLockExpiry pkgs;
     unitChecks =
       lib.concatMapStringsSep "\n" (unit: ''
-        check ${lib.escapeShellArg "systemd unit ${unit}"} ${pkgs.systemd}/bin/systemctl is-active --quiet ${lib.escapeShellArg unit}
+        check ${lib.escapeShellArg "systemd unit ${unit}"} 10 ${pkgs.systemd}/bin/systemctl is-active --quiet ${lib.escapeShellArg unit}
       '')
       requiredSystemdUnits;
     commandChecks =
       lib.concatMapStringsSep "\n" (command: ''
-        check ${lib.escapeShellArg command.name} ${pkgs.bash}/bin/bash -c ${lib.escapeShellArg command.command}
+        check ${lib.escapeShellArg command.name} ${toString command.timeout} ${pkgs.bash}/bin/bash -c ${lib.escapeShellArg command.command}
       '')
       config.nps.deployment.health.requiredCommands;
     expectedAgent = lib.getExe config.services.cachix-agent.package;
@@ -105,10 +105,10 @@ in {
         # One shared health deadline, independent of check count.
         deadline=$((SECONDS + 300))
         check() {
-          local name="$1"
-          shift
+          local name="$1" limit="$2"
+          shift 2
           while [ "$SECONDS" -lt "$deadline" ]; do
-            if ${pkgs.coreutils}/bin/timeout --kill-after=2s 10s "$@" >/dev/null 2>&1; then
+            if ${pkgs.coreutils}/bin/timeout --kill-after=2s "''${limit}s" "$@" >/dev/null 2>&1; then
               log "$name passed"
               return 0
             fi
@@ -116,7 +116,7 @@ in {
           done
 
           log "$name failed within the shared health deadline"
-          ${pkgs.coreutils}/bin/timeout --kill-after=2s 10s "$@" >&2 || true
+          ${pkgs.coreutils}/bin/timeout --kill-after=2s "''${limit}s" "$@" >&2 || true
           diagnose
           return 1
         }
@@ -166,6 +166,11 @@ in {
           options = {
             name = lib.mkOption {type = lib.types.str;};
             command = lib.mkOption {type = lib.types.lines;};
+            timeout = lib.mkOption {
+              type = lib.types.ints.positive;
+              default = 10;
+              description = "Seconds each attempt may take.";
+            };
           };
         });
         default = [];
