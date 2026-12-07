@@ -22,6 +22,9 @@ in {
       app = {
         image = images.twenty;
         networks = [network];
+        # Node has no SIGTERM handler and ignores the signal as PID 1, so
+        # an init process stands in front of it and stops take no time.
+        extraOptions = ["--init"];
         volumes = ["${dataDir}/storage:/app/packages/twenty-server/.local-storage"];
         environmentFiles = [config.sops.secrets.twentyEnv.path];
         environment = {
@@ -41,7 +44,8 @@ in {
           dependsOn = ["twenty-db" "twenty-redis"];
         };
         twenty-worker = lib.recursiveUpdate app {
-          cmd = ["yarn" "worker:prod"];
+          # The worker:prod script, without yarn, which exits 1 on SIGTERM.
+          cmd = ["node" "dist/src/queue-worker/queue-worker"];
           # The server runs migrations and registers cron jobs.
           environment = {
             DISABLE_DB_MIGRATIONS = "true";
@@ -81,6 +85,8 @@ in {
           requires = ["podman-network-twenty.service"];
           after = ["podman-network-twenty.service"];
           restartTriggers = lib.optional (lib.elem name ["podman-twenty" "podman-twenty-worker"]) config.sops.secrets.twentyEnv.sopsFileHash;
+          # Node ends on SIGTERM with 143, which is a clean stop here.
+          serviceConfig.SuccessExitStatus = lib.mkIf (lib.elem name ["podman-twenty" "podman-twenty-worker"]) [143];
         });
       networking.firewall.interfaces."${network}0".allowedUDPPorts = [53];
 
