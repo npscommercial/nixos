@@ -8,6 +8,8 @@
   image = (import ../_dockerfile.nix lib ./Dockerfile).default;
   # Configuration and SQLite database, kept where the Docker deployment had them.
   dataDir = "/opt/docker/healthchecks/conf/healthchecks";
+  # Mailgun's implicit TLS port. The image also listens for email pings on it.
+  emailPort = 465;
 in {
   den.aspects.healthchecks = {
     includes = [den.aspects.caddy];
@@ -28,8 +30,13 @@ in {
         volumes = ["${dataDir}:/config"];
         ports = [
           "127.0.0.1:8000:8000"
-          "25:2525"
+          # The image starts its email ping listener on EMAIL_PORT, which is
+          # also the outbound SMTP port.
+          "25:${toString emailPort}"
         ];
+        # The listener runs as a non-root user, so it needs low ports opened
+        # up inside the container to bind EMAIL_PORT.
+        extraOptions = ["--sysctl=net.ipv4.ip_unprivileged_port_start=0"];
         environmentFiles = [config.sops.secrets.healthchecksEnv.path];
         environment = {
           PUID = "1000";
@@ -44,7 +51,7 @@ in {
           PING_EMAIL_DOMAIN = hostName;
           DEFAULT_FROM_EMAIL = "healthchecks@npscommercial.com.au";
           EMAIL_HOST = "smtp.mailgun.org";
-          EMAIL_PORT = "465";
+          EMAIL_PORT = toString emailPort;
           EMAIL_HOST_USER = "healthchecks@npscommercial.com.au";
           EMAIL_USE_TLS = "False";
           EMAIL_USE_SSL = "True";
