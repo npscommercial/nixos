@@ -34,6 +34,11 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "*redis"
         update-types: ["version-update:semver-major"]
+      # A new EspoCRM major may drop customisations; minors migrate on start.
+      - dependency-name: "*espocrm"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "*mariadb"
+        update-types: ["version-update:semver-major"]
 
   # Caddy and its plugins. These pull requests also need a new vendorHash in
   # modules/aspects/caddy/_package.nix; the failed build reports it as `got:`.

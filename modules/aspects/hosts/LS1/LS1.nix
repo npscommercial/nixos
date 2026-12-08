@@ -5,6 +5,7 @@
   publicHosts = [
     "nextcloud.npscommercial.com.au"
     "twenty.npscommercial.net.au"
+    "espocrm.npscommercial.net.au"
   ];
 in {
   den.aspects.LS1 = {
@@ -12,6 +13,7 @@ in {
       den.aspects.server
       den.aspects.nextcloud
       den.aspects.twenty
+      den.aspects.espocrm
       den.aspects.stirling-pdf
       den.aspects.bentopdf
     ];
