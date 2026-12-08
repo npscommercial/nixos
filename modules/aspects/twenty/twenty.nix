@@ -31,6 +31,9 @@ in {
           SERVER_URL = "https://${hostName}";
           REDIS_URL = "redis://twenty-redis:6379";
           STORAGE_TYPE = "local";
+          # Run the code that installed apps ship (logic functions) as child
+          # processes in the container. The production default disables them.
+          LOGIC_FUNCTION_TYPE = "LOCAL";
         };
       };
     in {
