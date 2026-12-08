@@ -22,9 +22,15 @@ in {
       app = {
         image = images.twenty;
         networks = [network];
-        # Node has no SIGTERM handler and ignores the signal as PID 1, so
-        # an init process stands in front of it and stops take no time.
-        extraOptions = ["--init"];
+        extraOptions = [
+          # Node has no SIGTERM handler and ignores the signal as PID 1, so
+          # an init process stands in front of it and stops take no time.
+          "--init"
+          # Twenty hands out its public address for some calls back to itself,
+          # such as file upload URLs for logic functions. Resolve that name to
+          # Caddy on the host, so those calls don't meet Cloudflare Access.
+          "--add-host=${hostName}:host-gateway"
+        ];
         volumes = ["${dataDir}/storage:/app/packages/twenty-server/.local-storage"];
         environmentFiles = [config.sops.secrets.twentyEnv.path];
         environment = {
@@ -41,8 +47,9 @@ in {
         };
       };
     in {
-      # PG_DATABASE_URL and APP_SECRET, as environment lines.
-      sops.secrets.twentyEnv = {};
+      # PG_DATABASE_URL, APP_SECRET and POSTGRES_PASSWORD (the password in
+      # PG_DATABASE_URL), as environment lines.
+      sops.secrets.twentyEnv.sopsFile = ../../secrets/twenty.yaml;
 
       virtualisation.oci-containers.containers = {
         twenty = lib.recursiveUpdate app {
@@ -64,6 +71,9 @@ in {
           image = images.db;
           networks = [network];
           volumes = ["${dataDir}/database:/var/lib/postgresql/data"];
+          # Only read when the data directory is empty, so a restore into a
+          # fresh directory initialises with the password the server expects.
+          environmentFiles = [config.sops.secrets.twentyEnv.path];
           environment.POSTGRES_USER = "postgres";
         };
         twenty-redis = {
