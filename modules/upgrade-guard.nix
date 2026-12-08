@@ -1,10 +1,9 @@
-# Apps that migrate their database on start (Nextcloud, Twenty, EspoCRM) can't
-# run an older version against the data a newer one has migrated. A failed
-# deployment health check rolls the whole host back, so a deploy that upgrades
-# one of them and fails an unrelated check would otherwise leave the old version
-# on the new schema. Each app gets a guard unit that runs before it starts and
-# compares the version about to start with the version its data was last used
-# with:
+# Apps that migrate their database on start can't run an older version against
+# data a newer one has migrated. A failed deployment health check rolls the
+# whole host back, so a deploy that upgrades one of them and fails an unrelated
+# check would otherwise leave the old version on the new schema. Each app gets a
+# guard unit that runs before it starts and compares the version about to start
+# with the version its data was last used with:
 #   - same version: nothing to do;
 #   - newer: save a snapshot of the data first, then let the upgrade go ahead;
 #   - older, and the newest snapshot is from that version and fresh enough to be
