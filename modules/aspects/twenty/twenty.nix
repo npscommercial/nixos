@@ -41,7 +41,8 @@ in {
         };
       };
     in {
-      # PG_DATABASE_URL and APP_SECRET, as environment lines.
+      # PG_DATABASE_URL, APP_SECRET and POSTGRES_PASSWORD (the password in
+      # PG_DATABASE_URL), as environment lines.
       sops.secrets.twentyEnv = {};
 
       virtualisation.oci-containers.containers = {
@@ -64,6 +65,9 @@ in {
           image = images.db;
           networks = [network];
           volumes = ["${dataDir}/database:/var/lib/postgresql/data"];
+          # Only read when the data directory is empty, so a restore into a
+          # fresh directory initialises with the password the server expects.
+          environmentFiles = [config.sops.secrets.twentyEnv.path];
           environment.POSTGRES_USER = "postgres";
         };
         twenty-redis = {
