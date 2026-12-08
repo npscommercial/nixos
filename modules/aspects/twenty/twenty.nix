@@ -22,9 +22,15 @@ in {
       app = {
         image = images.twenty;
         networks = [network];
-        # Node has no SIGTERM handler and ignores the signal as PID 1, so
-        # an init process stands in front of it and stops take no time.
-        extraOptions = ["--init"];
+        extraOptions = [
+          # Node has no SIGTERM handler and ignores the signal as PID 1, so
+          # an init process stands in front of it and stops take no time.
+          "--init"
+          # Twenty hands out its public address for some calls back to itself,
+          # such as file upload URLs for logic functions. Resolve that name to
+          # Caddy on the host, so those calls don't meet Cloudflare Access.
+          "--add-host=${hostName}:host-gateway"
+        ];
         volumes = ["${dataDir}/storage:/app/packages/twenty-server/.local-storage"];
         environmentFiles = [config.sops.secrets.twentyEnv.path];
         environment = {
