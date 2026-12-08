@@ -40,7 +40,6 @@ in {
             ESPOCRM_TIME_ZONE = "Australia/Brisbane";
             ESPOCRM_DATE_FORMAT = "DD/MM/YYYY";
             ESPOCRM_WEEK_START = "1";
-            ESPOCRM_DEFAULT_CURRENCY = "AUD";
           };
           dependsOn = ["espocrm-db"];
         };
