@@ -147,6 +147,34 @@ in {
         '';
       };
 
+      # A rollback after an upgrade puts back the database and config.php (which
+      # records the version) saved just before it, and the store apps the upgrade
+      # may have updated. Nextcloud refuses to run on newer data otherwise.
+      nps.upgradeGuard.nextcloud = let
+        runuser = "${pkgs.util-linux}/bin/runuser";
+        pg = "${config.services.postgresql.package}/bin";
+      in {
+        inherit (nextcloud) version;
+        services = ["nextcloud-setup.service" "phpfpm-nextcloud.service"];
+        needs = ["postgresql.target" "redis-nextcloud.service"];
+        path = [pkgs.gnutar];
+        backup = ''
+          ${runuser} -u postgres -- ${pg}/pg_dump -Fc nextcloud > "$1/nextcloud.dump"
+          cp -p ${disk}/config/config.php "$1/config.php"
+          tar -C ${disk}/home -cpf "$1/store-apps.tar" store-apps
+        '';
+        restore = ''
+          ${runuser} -u postgres -- ${pg}/dropdb --force nextcloud
+          ${runuser} -u postgres -- ${pg}/createdb -O nextcloud nextcloud
+          ${runuser} -u postgres -- ${pg}/pg_restore --exit-on-error --single-transaction -d nextcloud < "$1/nextcloud.dump"
+          cp -p "$1/config.php" ${disk}/config/config.php
+          rm -rf ${disk}/home/store-apps
+          tar -C ${disk}/home -xpf "$1/store-apps.tar"
+          # Cached app versions and settings belong to the newer release.
+          ${lib.getExe' pkgs.redis "redis-cli"} -s ${config.services.redis.servers.nextcloud.unixSocket} FLUSHALL
+        '';
+      };
+
       nps.deployment.health = {
         requiredSystemdUnits = [
           "postgresql.service"

@@ -97,6 +97,35 @@ in {
         reverse_proxy 127.0.0.1:3000
       '';
 
+      # A rollback after an upgrade puts back the database saved just before it.
+      # The queue and cache are emptied, as their entries come from the newer
+      # release. Uploaded files stay as they are.
+      nps.upgradeGuard.twenty = let
+        podman = lib.getExe config.virtualisation.podman.package;
+        pg = command: "${podman} exec -i twenty-db ${command} -U postgres";
+        waitForDb = ''
+          for _ in $(seq 60); do
+            ${pg "pg_isready"} -q && break
+            sleep 2
+          done
+        '';
+      in {
+        version = builtins.head (builtins.match "[^:]+:([^@]+)@.*" images.twenty);
+        services = ["podman-twenty.service" "podman-twenty-worker.service"];
+        needs = ["podman-twenty-db.service" "podman-twenty-redis.service"];
+        backup = ''
+          ${waitForDb}
+          ${pg "pg_dump"} -Fc default > "$1/twenty.dump"
+        '';
+        restore = ''
+          ${waitForDb}
+          ${pg "dropdb"} --force default
+          ${pg "createdb"} default
+          ${pg "pg_restore"} --exit-on-error --single-transaction -d default < "$1/twenty.dump"
+          ${podman} exec twenty-redis redis-cli FLUSHALL
+        '';
+      };
+
       nps.deployment.health = {
         requiredSystemdUnits = map (name: "podman-${name}.service") containers;
         requiredCommands = [

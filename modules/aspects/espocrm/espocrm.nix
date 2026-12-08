@@ -96,6 +96,37 @@ in {
         reverse_proxy 127.0.0.1:${toString port}
       '';
 
+      # A rollback after an upgrade puts back the database and the config files
+      # (which record the version) saved just before it. The cache is cleared, as
+      # it comes from the newer release.
+      nps.upgradeGuard.espocrm = let
+        podman = lib.getExe config.virtualisation.podman.package;
+        # Runs a client in the database container as the app's own account.
+        sql = command: "${podman} exec -i espocrm-db sh -c 'MYSQL_PWD=\"$MARIADB_PASSWORD\" exec ${command} -u\"$MARIADB_USER\" \"$@\"' sh";
+        waitForDb = ''
+          for _ in $(seq 60); do
+            ${sql "mariadb-admin"} ping >/dev/null 2>&1 && break
+            sleep 2
+          done
+        '';
+      in {
+        version = builtins.head (builtins.match "[^:]+:([^@]+)@.*" images.espocrm);
+        services = ["podman-espocrm.service" "podman-espocrm-daemon.service"];
+        needs = ["podman-espocrm-db.service"];
+        backup = ''
+          ${waitForDb}
+          ${sql "mariadb-dump"} --single-transaction --no-tablespaces --databases espocrm > "$1/espocrm.sql"
+          cp -p ${dataDir}/data/config.php ${dataDir}/data/config-internal.php "$1/"
+        '';
+        restore = ''
+          ${waitForDb}
+          ${sql "mariadb"} -e "DROP DATABASE espocrm"
+          ${sql "mariadb"} < "$1/espocrm.sql"
+          cp -p "$1/config.php" "$1/config-internal.php" ${dataDir}/data/
+          if [ -d ${dataDir}/data/cache ]; then find ${dataDir}/data/cache -mindepth 1 -delete; fi
+        '';
+      };
+
       nps.deployment.health = {
         requiredSystemdUnits = map (name: "podman-${name}.service") containers;
         requiredCommands = [
