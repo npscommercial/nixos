@@ -148,6 +148,7 @@ in {
         fi
 
         log "all checks passed for $actual_host"
+        ${config.nps.deployment.health.onSuccess}
       '';
       checkPhase = ''
         ${pkgs.bash}/bin/bash -n "$target"
@@ -175,6 +176,11 @@ in {
         });
         default = [];
         description = "Service-owned commands that must succeed after deployment.";
+      };
+      health.onSuccess = lib.mkOption {
+        type = lib.types.lines;
+        default = "";
+        description = "Commands run once every check has passed and the deployment will stay.";
       };
     };
     config = lib.mkIf config.services.cachix-agent.enable {

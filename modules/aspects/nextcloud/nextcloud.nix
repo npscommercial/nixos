@@ -1,4 +1,8 @@
-{den, ...}: let
+{
+  den,
+  inputs,
+  ...
+}: let
   hostName = "nextcloud.npscommercial.com.au";
   # config/, data/ and home/ (store apps). The database is on the main disk.
   disk = "/mnt/nextcloud";
@@ -8,6 +12,11 @@
   # nginx serves Nextcloud here; Caddy terminates TLS in front of it.
   port = 8080;
 in {
+  # Nextcloud migrates its database when it upgrades, so it gets its own nixpkgs
+  # and its own update pull requests, and an upgrade never ships with anything
+  # else that could fail the deployment and roll it back.
+  flake-file.inputs.nixpkgs-nextcloud.url = "github:NixOS/nixpkgs/nixos-26.11";
+
   den.aspects.nextcloud = {
     includes = [den.aspects.caddy];
     nixos = {
@@ -16,14 +25,15 @@ in {
       pkgs,
       ...
     }: let
+      nextcloudPkgs = inputs.nixpkgs-nextcloud.legacyPackages.${pkgs.stdenv.hostPlatform.system};
       ffmpeg = pkgs.ffmpeg-headless;
       # Stops push notifications looping forever on long file paths, which hangs
       # uploads: https://github.com/nextcloud/notifications/issues/3598
       # Remove once nixpkgs has 35.0.4; newer versions already skip it.
-      nextcloud = pkgs.nextcloud35.overrideAttrs (old: {
+      nextcloud = nextcloudPkgs.nextcloud35.overrideAttrs (old: {
         patches =
           (old.patches or [])
-          ++ lib.optional (lib.versionOlder old.version "35.0.4") (pkgs.fetchpatch2 {
+          ++ lib.optional (lib.versionOlder old.version "35.0.4") (nextcloudPkgs.fetchpatch2 {
             name = "nextcloud-shorten-multibyte-string.patch";
             url = "https://github.com/nextcloud/server/commit/d93a1122a20567121a819c13d383ca61449d29fa.patch?full_index=1";
             hash = "sha256-vyre8SZ/dl7CAvN6AP1w9gDQ9PDEh8l35KKEvFhKyKU=";
@@ -41,6 +51,7 @@ in {
       services.nextcloud = {
         enable = true;
         package = nextcloud;
+        phpPackage = nextcloudPkgs.php84;
         inherit hostName;
         home = "${disk}/home";
         datadir = disk;
@@ -144,6 +155,44 @@ in {
           test -s ${disk}/config/config.php
           install -m 0600 ${disk}/config/config.php ${backup}/nextcloud/config.php.new
           mv ${backup}/nextcloud/config.php.new ${backup}/nextcloud/config.php
+        '';
+      };
+
+      # A rollback after an upgrade puts back the database, config.php (which
+      # records the version) and the store apps, as saved just before it.
+      # Nextcloud refuses to run on newer data otherwise.
+      nps.upgradeGuard.nextcloud = let
+        runuser = "${pkgs.util-linux}/bin/runuser";
+        pg = "${config.services.postgresql.package}/bin";
+        occ = lib.getExe config.services.nextcloud.occ;
+      in {
+        inherit (nextcloud) version;
+        services = ["nextcloud-setup.service" "phpfpm-nextcloud.service"];
+        needs = ["postgresql.target" "redis-nextcloud.service"];
+        path = [pkgs.gnutar];
+        backup = ''
+          ${runuser} -u postgres -- ${pg}/pg_dump -Fc nextcloud > "$1/nextcloud.dump"
+          cp -p ${disk}/config/config.php "$1/config.php"
+          tar -C ${disk}/home -cpf "$1/store-apps.tar" store-apps
+        '';
+        # config.php goes back last: until then it names the newer version, so
+        # a cron run that starts meanwhile skips itself.
+        restore = ''
+          systemctl stop nextcloud-cron.service
+          ${runuser} -u postgres -- ${pg}/dropdb --force nextcloud
+          ${runuser} -u postgres -- ${pg}/createdb -O nextcloud nextcloud
+          ${runuser} -u postgres -- ${pg}/pg_restore --exit-on-error --single-transaction -d nextcloud < "$1/nextcloud.dump"
+          rm -rf ${disk}/home/store-apps
+          tar -C ${disk}/home -xpf "$1/store-apps.tar"
+          # Cached app versions and settings belong to the newer release.
+          ${lib.getExe' pkgs.redis "redis-cli"} -s ${config.services.redis.servers.nextcloud.unixSocket} FLUSHALL
+          cp -p "$1/config.php" ${disk}/config/config.php
+          # Tells sync clients the server went back in time, so they keep files
+          # it doesn't know about instead of deleting them.
+          ${occ} maintenance:data-fingerprint
+          # Files uploaded since the snapshot are on disk but not in the
+          # database. Scanning can take a long time, so it runs after startup.
+          systemd-run --unit=nextcloud-scan-after-restore --on-active=10min --collect ${occ} files:scan --all
         '';
       };
 

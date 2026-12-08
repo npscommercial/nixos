@@ -200,6 +200,7 @@
         "matt-github-keys": "matt-github-keys",
         "nixos-wsl": "nixos-wsl",
         "nixpkgs": "nixpkgs",
+        "nixpkgs-nextcloud": "nixpkgs-nextcloud",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "sops-nix": "sops-nix",
         "treefmt-nix": "treefmt-nix",
@@ -273,6 +274,22 @@
         "owner": "whitestrake",
         "repo": "nixos",
         "rev": "5d6f0578c2fa748e347a1d5f86c13a4a608adad7",
+        "type": "github"
+      }
+    },
+    "nixpkgs-nextcloud": {
+      "locked": {
+        "lastModified": 1796288735,
+        "narHash": "sha256-T8KUB70oTLD9fjeCP0yS2gNVD4FiVTParnFUtZy42oI=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "dd3cfcafd3168dacca0c76edcb40f60247041ade",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.11",
+        "repo": "nixpkgs",
         "type": "github"
       }
     }

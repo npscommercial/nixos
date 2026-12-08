@@ -13,6 +13,8 @@ updates:
     groups:
       flake-inputs:
         patterns: ["*"]
+        # Nextcloud updates deploy on their own; see nextcloud.nix.
+        exclude-patterns: ["nixpkgs-nextcloud"]
 
   # Container images, pinned by tag and digest in each aspect's Dockerfile.
   - package-ecosystem: docker
