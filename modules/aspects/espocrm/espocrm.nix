@@ -43,11 +43,14 @@ in {
           };
           dependsOn = ["espocrm-db"];
         };
-        # Scheduled jobs and the job queue.
+        # Scheduled jobs and the job queue. The image's daemon script exits 0
+        # if EspoCRM is not installed yet, which systemd takes as a clean stop,
+        # so wait here until the main container has finished installing.
         espocrm-daemon = {
           image = images.espocrm;
           networks = [network];
-          entrypoint = "docker-daemon.sh";
+          entrypoint = "bash";
+          cmd = ["-c" "until bin/command app-check >/dev/null 2>&1; do sleep 5; done; exec docker-daemon.sh"];
           volumes = appVolumes;
           dependsOn = ["espocrm"];
         };
