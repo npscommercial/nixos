@@ -29,6 +29,10 @@ in {
         environmentFiles = [config.sops.secrets.twentyEnv.path];
         environment = {
           SERVER_URL = "https://${hostName}";
+          # Logic functions call the API here instead of through the public
+          # name, which Cloudflare Access now sits in front of. The worker runs
+          # functions too, so this is the server's name on the Podman network.
+          SERVER_INTERNAL_URL = "http://twenty:3000";
           REDIS_URL = "redis://twenty-redis:6379";
           STORAGE_TYPE = "local";
           # Run the code that installed apps ship (logic functions) as child
