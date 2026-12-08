@@ -49,7 +49,7 @@ in {
     in {
       # PG_DATABASE_URL, APP_SECRET and POSTGRES_PASSWORD (the password in
       # PG_DATABASE_URL), as environment lines.
-      sops.secrets.twentyEnv = {};
+      sops.secrets.twentyEnv.sopsFile = ../../secrets/twenty.yaml;
 
       virtualisation.oci-containers.containers = {
         twenty = lib.recursiveUpdate app {
