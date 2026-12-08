@@ -182,6 +182,9 @@ in {
       in
         lib.nameValuePair "${name}-upgrade-guard" {
           description = "Save or restore ${name}'s data when its version changes";
+          # Also run on activation, so a newly guarded app records its version
+          # even if its own units aren't restarted.
+          wantedBy = ["multi-user.target"];
           requiredBy = app.services;
           before = app.services;
           requires = app.needs;
