@@ -49,6 +49,10 @@ in {
         espocrm-daemon = {
           image = images.espocrm;
           networks = [network];
+          # The image's stop signal is Apache's SIGWINCH, which bash and PHP
+          # ignore, so stops waited for the kill. An init process passes on
+          # SIGTERM instead.
+          extraOptions = ["--init" "--stop-signal=SIGTERM"];
           entrypoint = "bash";
           cmd = ["-c" "until bin/command app-check >/dev/null 2>&1; do sleep 5; done; exec docker-daemon.sh"];
           volumes = appVolumes;
@@ -89,6 +93,8 @@ in {
           requires = ["podman-network-espocrm.service"];
           after = ["podman-network-espocrm.service"];
           restartTriggers = lib.optional (lib.elem name ["podman-espocrm" "podman-espocrm-db"]) config.sops.secrets.espocrmEnv.sopsFileHash;
+          # The daemon ends on SIGTERM with 143, which is a clean stop here.
+          serviceConfig.SuccessExitStatus = lib.mkIf (name == "podman-espocrm-daemon") [143];
         });
       networking.firewall.interfaces."${network}0".allowedUDPPorts = [53];
 
