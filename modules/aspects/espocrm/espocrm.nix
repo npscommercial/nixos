@@ -1,0 +1,107 @@
+{
+  den,
+  lib,
+  ...
+}: let
+  hostName = "espocrm.npscommercial.net.au";
+  images = import ../_dockerfile.nix lib ./Dockerfile;
+  dataDir = "/var/lib/espocrm";
+  network = "espocrm";
+  port = 8083;
+  containers = ["espocrm" "espocrm-daemon" "espocrm-db"];
+  # Upgrades replace everything else in the image; only these hold state.
+  appVolumes = map (dir: "${dataDir}/${dir}:/var/www/html/${dir}") ["data" "custom" "client/custom"];
+in {
+  den.aspects.espocrm = {
+    includes = [den.aspects.caddy];
+    nixos = {
+      config,
+      lib,
+      pkgs,
+      ...
+    }: {
+      # ESPOCRM_DATABASE_PASSWORD, MARIADB_PASSWORD (the same value) and
+      # ESPOCRM_ADMIN_PASSWORD, as environment lines. Kept in its own file so
+      # only LS1 and Matt can read it.
+      sops.secrets.espocrmEnv.sopsFile = ../../secrets/espocrm.yaml;
+
+      virtualisation.oci-containers.containers = {
+        # Installs on first start and migrates the database after upgrades.
+        espocrm = {
+          image = images.espocrm;
+          networks = [network];
+          ports = ["127.0.0.1:${toString port}:80"];
+          volumes = appVolumes;
+          environmentFiles = [config.sops.secrets.espocrmEnv.path];
+          environment = {
+            ESPOCRM_DATABASE_PLATFORM = "Mysql";
+            ESPOCRM_DATABASE_HOST = "espocrm-db";
+            ESPOCRM_SITE_URL = "https://${hostName}";
+            ESPOCRM_TIME_ZONE = "Australia/Brisbane";
+            ESPOCRM_DATE_FORMAT = "DD/MM/YYYY";
+            ESPOCRM_WEEK_START = "1";
+          };
+          dependsOn = ["espocrm-db"];
+        };
+        # Scheduled jobs and the job queue.
+        espocrm-daemon = {
+          image = images.espocrm;
+          networks = [network];
+          entrypoint = "docker-daemon.sh";
+          volumes = appVolumes;
+          dependsOn = ["espocrm"];
+        };
+        espocrm-db = {
+          image = images.db;
+          networks = [network];
+          volumes = ["${dataDir}/database:/var/lib/mysql"];
+          environmentFiles = [config.sops.secrets.espocrmEnv.path];
+          environment = {
+            MARIADB_DATABASE = "espocrm";
+            MARIADB_USER = "espocrm";
+            MARIADB_RANDOM_ROOT_PASSWORD = "yes";
+            # Upgrade the system tables on start after a new minor version.
+            MARIADB_AUTO_UPGRADE = "1";
+          };
+        };
+      };
+
+      systemd.tmpfiles.rules = map (dir: "d ${dataDir}/${dir} 0755 root root") ["" "data" "custom" "client" "client/custom" "database"];
+
+      # Podman does not create named networks itself. Containers on this one
+      # find each other by name through Podman's DNS server on the bridge.
+      systemd.services =
+        {
+          podman-network-espocrm = {
+            description = "Podman network for EspoCRM";
+            path = [config.virtualisation.podman.package];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            };
+            script = "podman network exists ${network} || podman network create --interface-name=${network}0 ${network}";
+          };
+        }
+        // lib.genAttrs (map (name: "podman-${name}") containers) (name: {
+          requires = ["podman-network-espocrm.service"];
+          after = ["podman-network-espocrm.service"];
+          restartTriggers = lib.optional (lib.elem name ["podman-espocrm" "podman-espocrm-db"]) config.sops.secrets.espocrmEnv.sopsFileHash;
+        });
+      networking.firewall.interfaces."${network}0".allowedUDPPorts = [53];
+
+      services.caddy.virtualHosts.${hostName}.extraConfig = ''
+        reverse_proxy 127.0.0.1:${toString port}
+      '';
+
+      nps.deployment.health = {
+        requiredSystemdUnits = map (name: "podman-${name}.service") containers;
+        requiredCommands = [
+          {
+            name = "EspoCRM answering through Caddy";
+            command = "${lib.getExe pkgs.curl} --fail --silent --show-error --max-time 10 --resolve ${hostName}:443:127.0.0.1 https://${hostName}/ >/dev/null";
+          }
+        ];
+      };
+    };
+  };
+}

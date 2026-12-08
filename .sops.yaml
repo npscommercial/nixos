@@ -12,4 +12,9 @@ creation_rules:
       - *server_ls1
       - *server_npsb1
       - *server_npsb2
-      - *server_oberon
+      - *server_oberon  # EspoCRM's passwords, readable only on LS1.
+  - path_regex: ^modules/secrets/espocrm\.yaml$
+    key_groups:
+    - age:
+      - *matt
+      - *server_ls1
