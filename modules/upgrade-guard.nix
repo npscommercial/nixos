@@ -5,11 +5,13 @@
 # guard unit that runs before it starts and compares the version about to start
 # with the version its data was last used with:
 #   - same version: nothing to do;
-#   - newer: save a snapshot of the data first, then let the upgrade go ahead;
-#   - older, and the newest snapshot is from that version and fresh enough to be
-#     a deployment rollback: restore it, then start;
+#   - newer: save a snapshot of the data and arm the guard, then let the upgrade
+#     go ahead. Passing deployment health checks disarm it;
+#   - older, while armed with a snapshot from that version: save the newer data
+#     beside the snapshot, restore the snapshot, then start;
 #   - older otherwise: refuse to start, leaving the data as it is.
 {lib, ...}: let
+  stateDir = "/var/lib/upgrade-guard";
   mkGuard = pkgs:
     pkgs.writeTextFile {
       name = "upgrade-guard";
@@ -27,6 +29,7 @@
         keep="$6"
         backup="$7"
         restore="$8"
+        armed="$state.armed"
 
         log() {
           echo "$name upgrade guard: $*" >&2
@@ -38,10 +41,11 @@
           mv "$state.new" "$state"
         }
 
-        # Snapshot names start with a UTC timestamp, so they sort by age.
-        newest_snapshot() {
-          find "$snapshots" -mindepth 1 -maxdepth 1 -type d ! -name '*.partial' -printf '%f\n' 2>/dev/null \
-            | sort | tail -n 1
+        refuse() {
+          log "the data was last used by $previous, which is newer than $version: $*"
+          log "not starting $version against it. Deploy $previous again, or restore one of the snapshots in $snapshots by hand:"
+          log "  $restore <snapshot> && echo $version > $state"
+          exit 1
         }
 
         if [ ! -s "$state" ]; then
@@ -59,6 +63,7 @@
         chmod 0700 "$snapshots"
 
         if [ "$(printf '%s\n%s\n' "$previous" "$version" | sort -V | tail -n 1)" = "$version" ]; then
+          # Snapshot names start with a UTC timestamp, so they sort by age.
           snapshot="$snapshots/$(date -u +%Y%m%dT%H%M%SZ)-$previous"
           log "upgrading from $previous to $version; saving a snapshot to $snapshot first"
           rm -rf "$snapshot.partial"
@@ -66,6 +71,7 @@
           "$backup" "$snapshot.partial"
           printf '%s\n' "$previous" > "$snapshot.partial/version"
           mv "$snapshot.partial" "$snapshot"
+          printf '%s\n' "$snapshot" > "$armed"
           record "$version"
 
           find "$snapshots" -mindepth 1 -maxdepth 1 -type d -name '*.partial' -exec rm -rf {} +
@@ -78,22 +84,28 @@
           exit 0
         fi
 
-        latest="$(newest_snapshot)"
-        if [ -n "$latest" ] && [ "$(head -n 1 "$snapshots/$latest/version")" = "$version" ]; then
-          age=$(($(date +%s) - $(stat -c %Y "$snapshots/$latest/version")))
-          if [ "$age" -le "$max_age" ]; then
-            log "rolled back from $previous to $version; restoring $snapshots/$latest, saved $((age / 60)) minutes ago"
-            "$restore" "$snapshots/$latest"
-            record "$version"
-            log "restored $snapshots/$latest"
-            exit 0
-          fi
+        if [ ! -s "$armed" ]; then
+          refuse "the upgrade passed its health checks, so this is not a deployment rollback"
+        fi
+        snapshot="$(head -n 1 "$armed")"
+        if [ ! -d "$snapshot" ] || [ "$(head -n 1 "$snapshot/version")" != "$version" ]; then
+          refuse "the guard is armed with $snapshot, which is not from $version"
+        fi
+        age=$(($(date +%s) - $(stat -c %Y "$snapshot/version")))
+        if [ "$age" -gt "$max_age" ]; then
+          refuse "$snapshot is $((age / 60)) minutes old, too old to restore automatically"
         fi
 
-        log "the data was last used by $previous, which is newer than $version"
-        log "not starting $version against it. Deploy $previous again, or restore one of the snapshots in $snapshots by hand:"
-        log "  $restore <snapshot> && echo $version > $state"
-        exit 1
+        superseded="$snapshot/superseded-$previous"
+        log "rolled back from $previous to $version; saving the $previous data to $superseded"
+        rm -rf "$superseded"
+        mkdir -m 0700 "$superseded"
+        "$backup" "$superseded"
+        log "restoring $snapshot, saved $((age / 60)) minutes ago"
+        "$restore" "$snapshot"
+        record "$version"
+        rm -f "$armed"
+        log "restored $snapshot"
       '';
       checkPhase = ''
         ${pkgs.bash}/bin/bash -n "$target"
@@ -148,9 +160,9 @@ in {
             default = 3;
             description = "Snapshots to keep.";
           };
-          # A Cachix rollback follows activation within the health deadline,
-          # well inside an hour. An older snapshot means someone chose an older
-          # generation by hand, and restoring it could lose real work.
+          # A deployment rollback follows activation within minutes. This only
+          # bounds a guard that stayed armed because no health check ran, such
+          # as after a switch by hand.
           maxRestoreAge = lib.mkOption {
             type = lib.types.ints.positive;
             default = 3600;
@@ -160,39 +172,47 @@ in {
       }));
     };
 
-    config.systemd.services = lib.mapAttrs' (name: app: let
-      script = kind: text:
-        pkgs.writeShellScript "${name}-${kind}" ''
-          set -euo pipefail
-          ${text}
-        '';
-    in
-      lib.nameValuePair "${name}-upgrade-guard" {
-        description = "Save or restore ${name}'s data when its version changes";
-        requiredBy = app.services;
-        before = app.services;
-        requires = app.needs;
-        after = app.needs;
-        unitConfig.RequiresMountsFor = [app.snapshots];
-        inherit (app) path;
-        serviceConfig = {
-          Type = "oneshot";
-          StateDirectory = "upgrade-guard";
-          TimeoutStartSec = "30min";
-          ExecStart = lib.escapeShellArgs [
-            guard
-            name
-            app.version
-            "/var/lib/upgrade-guard/${name}"
-            app.snapshots
-            (toString app.maxRestoreAge)
-            (toString app.keep)
-            (script "backup" app.backup)
-            (script "restore" app.restore)
-          ];
-        };
-      })
-    cfg;
+    config = lib.mkIf (cfg != {}) {
+      systemd.services = lib.mapAttrs' (name: app: let
+        script = kind: text:
+          pkgs.writeShellScript "${name}-${kind}" ''
+            set -euo pipefail
+            ${text}
+          '';
+      in
+        lib.nameValuePair "${name}-upgrade-guard" {
+          description = "Save or restore ${name}'s data when its version changes";
+          requiredBy = app.services;
+          before = app.services;
+          requires = app.needs;
+          after = app.needs;
+          unitConfig.RequiresMountsFor = [app.snapshots];
+          inherit (app) path;
+          serviceConfig = {
+            Type = "oneshot";
+            StateDirectory = "upgrade-guard";
+            TimeoutStartSec = "30min";
+            ExecStart = lib.escapeShellArgs [
+              guard
+              name
+              app.version
+              "${stateDir}/${name}"
+              app.snapshots
+              (toString app.maxRestoreAge)
+              (toString app.keep)
+              (script "backup" app.backup)
+              (script "restore" app.restore)
+            ];
+          };
+        })
+      cfg;
+
+      # A deployment that passes its health checks is not rolled back, so its
+      # snapshots are no longer restored automatically.
+      nps.deployment.health.onSuccess = ''
+        ${pkgs.findutils}/bin/find ${stateDir} -maxdepth 1 -name '*.armed' -delete 2>/dev/null || true
+      '';
+    };
   };
 
   perSystem = {pkgs, ...}: let
@@ -221,53 +241,72 @@ in {
       count() {
         find "$snapshots" -mindepth 1 -maxdepth 1 -type d | wc -l
       }
+      disarm() {
+        rm -f "$state.armed"
+      }
 
       # First run records the version and takes no snapshot.
       echo 1.9 > "$DATA"
       run 1.9
       test "$(cat "$state")" = 1.9
       test ! -e "$snapshots"
+      test ! -e "$state.armed"
 
       # Same version: nothing happens.
       run 1.9
       test ! -e "$snapshots"
 
-      # Upgrade (version order, not string order): snapshot of the old data.
+      # Upgrade (version order, not string order): snapshot of the old data,
+      # and the guard is armed.
       run 1.10
       test "$(cat "$state")" = 1.10
       test "$(count)" = 1
       test "$(cat "$snapshots"/*-1.9/data)" = 1.9
+      test -s "$state.armed"
       echo 1.10 > "$DATA"
 
-      # Rollback within the window: the snapshot comes back.
+      # Rollback while armed: the newer data is kept beside the snapshot, the
+      # snapshot comes back and the guard disarms.
       run 1.9
       test "$(cat "$state")" = 1.9
       test "$(cat "$DATA")" = 1.9
+      test "$(cat "$snapshots"/*-1.9/superseded-1.10/data)" = 1.10
+      test ! -e "$state.armed"
 
-      # Two more upgrades: only the newest two snapshots stay.
+      # Two more upgrades, each passing health checks: only the newest two
+      # snapshots stay.
       sleep 1
       run 1.10
+      disarm
       sleep 1
       echo 1.10 > "$DATA"
       run 1.11
+      disarm
       test "$(count)" = 2
       echo 1.11 > "$DATA"
 
-      # A rollback to a version the newest snapshot isn't from is refused.
-      if run 1.9; then exit 1; fi
+      # A downgrade after a healthy upgrade is refused.
+      if run 1.10; then exit 1; fi
       test "$(cat "$state")" = 1.11
       test "$(cat "$DATA")" = 1.11
 
-      # So is one whose snapshot is too old.
-      touch -d '2 hours ago' "$snapshots"/*-1.10/version
+      # So is one to a version the armed snapshot isn't from.
+      sleep 1
+      run 1.12
+      echo 1.12 > "$DATA"
       if run 1.10; then exit 1; fi
-      test "$(cat "$DATA")" = 1.11
+      test "$(cat "$DATA")" = 1.12
+
+      # And one whose snapshot is too old.
+      touch -d '2 hours ago' "$snapshots"/*-1.11/version
+      if run 1.11; then exit 1; fi
+      test "$(cat "$DATA")" = 1.12
 
       # A failed backup leaves the recorded version alone.
       rm "$DATA"
-      if run 1.12; then exit 1; fi
-      test "$(cat "$state")" = 1.11
-      test -z "$(find "$snapshots" -maxdepth 1 -name '*-1.11' ! -name '*.partial')"
+      if run 1.13; then exit 1; fi
+      test "$(cat "$state")" = 1.12
+      test -z "$(find "$snapshots" -maxdepth 1 -name '*-1.12' ! -name '*.partial')"
 
       touch "$out"
     '';
