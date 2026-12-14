@@ -3,7 +3,6 @@
     includes = [
       den.aspects.server
       den.aspects.beszel-hub
-      den.aspects.healthchecks
     ];
     nixos = {
       imports = [./_hardware.nix];
