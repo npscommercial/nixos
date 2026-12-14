@@ -73,7 +73,13 @@ in {
         };
       };
 
-      systemd.tmpfiles.rules = map (dir: "d ${dataDir}/${dir} 0755 root root") ["" "data" "custom" "client" "client/custom" "database"];
+      # The containers chown their own folders (MariaDB runs as uid 999), and a
+      # "d" line with an owner would hand them back to root on every
+      # activation. Only the parents get an owner; the rest are created
+      # if missing and otherwise left alone.
+      systemd.tmpfiles.rules =
+        map (dir: "d ${dataDir}/${dir} 0755 root root") ["" "client"]
+        ++ map (dir: "d ${dataDir}/${dir} - - -") ["data" "custom" "client/custom" "database"];
 
       # Podman does not create named networks itself. Containers on this one
       # find each other by name through Podman's DNS server on the bridge.
