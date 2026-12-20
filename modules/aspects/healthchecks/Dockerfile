@@ -1,3 +1,3 @@
 # Image for the Healthchecks container. Dependabot keeps the tag and digest
 # current; healthchecks.nix reads this FROM line.
-FROM docker.io/linuxserver/healthchecks:5.0.3@sha256:c15e4adf1f80a055c30dc0a32265f58e80d5de84dbdee7a98293d7e25436024a
+FROM docker.io/linuxserver/healthchecks:5.1.20261215@sha256:4b2409b6f68a9dc05d2996d4cf6f26e6c331861ad68564028cf496d41d528f51
